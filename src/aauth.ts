@@ -5,7 +5,8 @@
 // dependency yet; when `@aauth/resource` 2.0.0 lands, TOKEN_TYP/DWK/SIGNING_ALG
 // and the verification helpers below are what it should replace.
 
-import { computeJwkThumbprint, verifyJWT } from './crypto'
+import { SignatureVerificationError, type KeyResolver } from '@hellocoop/httpsig'
+import { base64urlDecode, computeJwkThumbprint, verifyJWT } from './crypto'
 
 export const TOKEN_TYP = {
   agent: 'aa-agent+jwt',
@@ -186,37 +187,62 @@ export type JwksLookup =
   | { ok: true; jwks: { keys: JsonWebKey[] }; metadata: Record<string, unknown> }
   | { ok: false; status: 401 | 502; error: string }
 
+/** The `kid` a JWT's header names, if any. Used only to pick a key. */
+export function jwtKid(jwt: string): string | undefined {
+  const header = JSON.parse(new TextDecoder().decode(base64urlDecode(jwt.split('.')[0])))
+  return typeof header.kid === 'string' ? header.kid : undefined
+}
+
 /**
  * Discover an issuer's JWKS via `{iss}/.well-known/{dwk}` per
- * I-D.hardt-httpbis-signature-key, and confirm the metadata's `issuer` matches
- * the `iss` that named it.
+ * I-D.hardt-httpbis-signature-key, through the key resolver (src/keys.ts).
+ * The resolver caches both documents and requires the metadata's `issuer` to
+ * equal the `iss` that named it. A `kid` the cached JWKS does not have is how
+ * key rotation looks from here, so the JWKS is fetched again once, subject to
+ * the resolver's refetch floor.
  */
-export async function fetchIssuerJwks(iss: string, dwk: string): Promise<JwksLookup> {
+export async function fetchIssuerJwks(
+  iss: string,
+  dwk: string,
+  keys: KeyResolver,
+  kid?: string,
+): Promise<JwksLookup> {
   if (!isServerIdentifier(iss)) {
     return { ok: false, status: 401, error: `iss is not a valid server identifier: ${iss}` }
   }
+
+  let metadata: Record<string, unknown>
   try {
-    const metaRes = await fetch(`${iss}/.well-known/${dwk}`)
-    if (!metaRes.ok) {
-      return { ok: false, status: 502, error: `Failed to fetch issuer metadata: ${metaRes.status}` }
+    metadata = await keys.getMetadata(iss, dwk, { kid })
+  } catch (err) {
+    return discoveryFailure(err, 'metadata')
+  }
+  if (typeof metadata.jwks_uri !== 'string' || metadata.jwks_uri === '') {
+    return { ok: false, status: 502, error: 'Issuer metadata missing jwks_uri' }
+  }
+
+  try {
+    let jwks = await keys.getJwks(iss, dwk, { kid })
+    if (kid !== undefined && !jwks.keys.some((k) => (k as { kid?: string }).kid === kid)) {
+      jwks = await keys.getJwks(iss, dwk, { kid, refresh: 'unknown_kid' })
     }
-    const metadata = (await metaRes.json()) as Record<string, unknown>
-    if (typeof metadata.issuer === 'string' && metadata.issuer !== iss) {
-      return { ok: false, status: 401, error: 'issuer metadata does not match iss' }
-    }
-    const jwksUri = metadata.jwks_uri
-    if (typeof jwksUri !== 'string' || jwksUri === '') {
-      return { ok: false, status: 502, error: 'Issuer metadata missing jwks_uri' }
-    }
-    const jwksRes = await fetch(jwksUri)
-    if (!jwksRes.ok) {
-      return { ok: false, status: 502, error: `Failed to fetch issuer JWKS: ${jwksRes.status}` }
-    }
-    const jwks = (await jwksRes.json()) as { keys: JsonWebKey[] }
     return { ok: true, jwks, metadata }
   } catch (err) {
-    return { ok: false, status: 502, error: `Cannot reach issuer: ${(err as Error).message}` }
+    return discoveryFailure(err, 'JWKS')
   }
+}
+
+function discoveryFailure(
+  err: unknown,
+  doc: 'metadata' | 'JWKS',
+): { ok: false; status: 401 | 502; error: string } {
+  if (err instanceof SignatureVerificationError && err.code === 'issuer_mismatch') {
+    return { ok: false, status: 401, error: 'issuer metadata does not match iss' }
+  }
+  if (err instanceof SignatureVerificationError && err.code === 'issuer_missing') {
+    return { ok: false, status: 401, error: 'issuer metadata missing issuer' }
+  }
+  return { ok: false, status: 502, error: `Failed to fetch issuer ${doc}: ${(err as Error).message}` }
 }
 
 // ── Agent token verification (protocol §Agent Token Verification) ──
@@ -253,9 +279,9 @@ export type AgentTokenResult =
 export async function verifyAgentToken(
   jwtRaw: string,
   payload: Record<string, unknown>,
-  opts: { signingJkt: string; now: number },
+  opts: { signingJkt: string; now: number; keys: KeyResolver },
 ): Promise<AgentTokenResult> {
-  const { signingJkt, now } = opts
+  const { signingJkt, now, keys } = opts
 
   // 2. dwk MUST be aauth-agent.json.
   if (payload.dwk !== DWK.agent) {
@@ -332,7 +358,7 @@ export async function verifyAgentToken(
   }
 
   // 2. Discover the agent provider's JWKS and verify the JWT signature.
-  const lookup = await fetchIssuerJwks(iss, DWK.agent)
+  const lookup = await fetchIssuerJwks(iss, DWK.agent, keys, jwtKid(jwtRaw))
   if (!lookup.ok) {
     return {
       ok: false,
@@ -382,9 +408,9 @@ export type PersonTokenResult =
 export async function verifyPersonToken(
   jwtRaw: string,
   payload: Record<string, unknown>,
-  opts: { resource: string; signingJkt: string; now: number },
+  opts: { resource: string; signingJkt: string; now: number; keys: KeyResolver },
 ): Promise<PersonTokenResult> {
-  const { resource, signingJkt, now } = opts
+  const { resource, signingJkt, now, keys } = opts
 
   // 2. dwk MUST be aauth-person.json — a person token is only ever a PS token.
   if (payload.dwk !== DWK.person) {
@@ -449,7 +475,7 @@ export async function verifyPersonToken(
   }
 
   // 2. Discover the PS's JWKS and verify the JWT signature.
-  const lookup = await fetchIssuerJwks(iss, DWK.person)
+  const lookup = await fetchIssuerJwks(iss, DWK.person, keys, jwtKid(jwtRaw))
   if (!lookup.ok) {
     return { ok: false, status: lookup.status, reason: 'person_token_key_discovery_failed', error: lookup.error }
   }

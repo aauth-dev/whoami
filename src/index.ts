@@ -6,6 +6,7 @@ import {
   generateAcceptSignatureHeader,
   generateAcceptSignatureSchemeHeader,
   generateAcceptSignatureAlgHeader,
+  type KeyResolver,
 } from '@hellocoop/httpsig'
 import {
   importSigningKey,
@@ -21,12 +22,14 @@ import {
   fetchIssuerJwks,
   identityRecordKey,
   isServerIdentifier,
+  jwtKid,
   verifyAgentToken,
   verifyConfirmationKey,
   verifyPersonToken,
   type PersonIdentity,
 } from './aauth'
 import { emit, emitVerifyFailed } from './events'
+import { keyResolverFor } from './keys'
 import { callLog } from './call-log'
 import type { Env } from './types'
 
@@ -136,14 +139,20 @@ app.get('/.well-known/jwks.json', async (c) => {
 
 app.get('/', async (c) => {
   const url = new URL(c.req.url)
+  // Every key this request looks up -- a jwks_uri signer's inside verify(),
+  // a token issuer's below -- goes through this resolver (src/keys.ts).
+  const keys = keyResolverFor(c)
 
-  const sigResult = await httpSigVerify({
-    method: c.req.method,
-    authority: url.host,
-    path: url.pathname,
-    query: url.search.replace(/^\?/, ''),
-    headers: c.req.raw.headers,
-  })
+  const sigResult = await httpSigVerify(
+    {
+      method: c.req.method,
+      authority: url.host,
+      path: url.pathname,
+      query: url.search.replace(/^\?/, ''),
+      headers: c.req.raw.headers,
+    },
+    { keyResolver: keys },
+  )
 
   // ── No valid signature ──
   if (!sigResult.verified) {
@@ -208,17 +217,17 @@ app.get('/', async (c) => {
   // Only `typ` distinguishes an auth token from a person token, so the branch
   // is exact-match: an aa-person+jwt never reaches the auth-token path.
   if (jwtHeader.typ === TOKEN_TYP.auth) {
-    return handleAuthToken(c, jwtRaw, jwtPayload, sigResult.thumbprint)
+    return handleAuthToken(c, jwtRaw, jwtPayload, sigResult.thumbprint, keys)
   }
 
   // ── person_token → identity, or mint a resource token ──
   if (jwtHeader.typ === TOKEN_TYP.person) {
-    return handlePersonToken(c, jwtRaw, jwtPayload, sigResult.thumbprint)
+    return handlePersonToken(c, jwtRaw, jwtPayload, sigResult.thumbprint, keys)
   }
 
   // ── agent_token → agent identity, or 401 requirement=person-token ──
   if (jwtHeader.typ === TOKEN_TYP.agent) {
-    return handleAgentToken(c, jwtRaw, jwtPayload, sigResult.thumbprint)
+    return handleAgentToken(c, jwtRaw, jwtPayload, sigResult.thumbprint, keys)
   }
 
   emitVerifyFailed(c, 'unsupported_jwt_type', { jwt_typ: jwtHeader.typ })
@@ -232,6 +241,7 @@ async function handleAuthToken(
   jwtRaw: string,
   payload: Record<string, unknown>,
   callerJkt: string,
+  keys: KeyResolver,
 ) {
   // dwk names the metadata document the issuer's keys are discovered through:
   // aauth-person.json from a PS asserting identity, aauth-access.json from an
@@ -248,7 +258,7 @@ async function handleAuthToken(
     return c.json({ error: 'auth_token iss is not a valid server identifier' }, 401)
   }
 
-  const lookup = await fetchIssuerJwks(iss, dwk)
+  const lookup = await fetchIssuerJwks(iss, dwk, keys, jwtKid(jwtRaw))
   if (!lookup.ok) {
     emitVerifyFailed(c, 'auth_token_key_discovery_failed', { iss, detail: lookup.error })
     return c.json({ error: lookup.error }, lookup.status)
@@ -362,6 +372,7 @@ async function handleAgentToken(
   jwtRaw: string,
   payload: Record<string, unknown>,
   callerJkt: string,
+  keys: KeyResolver,
 ) {
   const scopeParam = c.req.query('scope') || ''
   const requestedScopes = scopeParam.trim().split(/\s+/).filter(Boolean)
@@ -384,7 +395,7 @@ async function handleAgentToken(
   }
 
   const now = Math.floor(Date.now() / 1000)
-  const result = await verifyAgentToken(jwtRaw, payload, { signingJkt: callerJkt, now })
+  const result = await verifyAgentToken(jwtRaw, payload, { signingJkt: callerJkt, now, keys })
   if (!result.ok) {
     emitVerifyFailed(c, result.reason, { iss: payload.iss, detail: result.error })
     return c.json({ error: result.error }, result.status)
@@ -422,6 +433,7 @@ async function handlePersonToken(
   jwtRaw: string,
   payload: Record<string, unknown>,
   callerJkt: string,
+  keys: KeyResolver,
 ) {
   const origin = c.env.ORIGIN
   const now = Math.floor(Date.now() / 1000)
@@ -430,6 +442,7 @@ async function handlePersonToken(
     resource: origin,
     signingJkt: callerJkt,
     now,
+    keys,
   })
   if (!result.ok) {
     emitVerifyFailed(c, result.reason, { iss: payload.iss, detail: result.error })

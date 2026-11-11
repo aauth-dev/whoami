@@ -17,6 +17,7 @@ import {
   type KeyPair,
 } from './helpers'
 import type { Env } from '../src/types'
+import { clearKeyCache } from '../src/keys'
 
 // A mission the agent is operating under. The hash is all a resource ever
 // sees — the AAuth-Mission header was removed in -11.
@@ -31,18 +32,21 @@ let agent: KeyPair
 let env: Env
 let sent: unknown[]
 let outbound: string[]
+// What each issuer serves, by URL. A test replaces an entry to change one document.
+let served: Record<string, () => Response>
 
-function jwksResponse(key: KeyPair) {
-  return new Response(JSON.stringify({ keys: [key.publicJwk] }), {
+function json(body: unknown) {
+  return new Response(JSON.stringify(body), {
     headers: { 'content-type': 'application/json' },
   })
 }
 
+function jwksResponse(key: KeyPair) {
+  return json({ keys: [key.publicJwk] })
+}
+
 function metadataResponse(issuer: string) {
-  return new Response(
-    JSON.stringify({ issuer, jwks_uri: `${issuer}/.well-known/jwks.json` }),
-    { headers: { 'content-type': 'application/json' } },
-  )
+  return json({ issuer, jwks_uri: `${issuer}/.well-known/jwks.json` })
 }
 
 beforeAll(async () => {
@@ -57,25 +61,27 @@ beforeAll(async () => {
 })
 
 beforeEach(() => {
+  // Every test starts with nothing cached, so `outbound` shows what it fetched.
+  clearKeyCache()
   const made = makeEnv(JSON.stringify(resourceKey.privateJwk))
   env = made.env
   sent = made.sent
   outbound = []
+  served = {
+    [`${PS}/.well-known/aauth-person.json`]: () => metadataResponse(PS),
+    [`${PS}/.well-known/jwks.json`]: () => jwksResponse(psKey),
+    [`${OTHER_PS}/.well-known/aauth-person.json`]: () => metadataResponse(OTHER_PS),
+    [`${OTHER_PS}/.well-known/jwks.json`]: () => jwksResponse(otherPsKey),
+    [`${AS}/.well-known/aauth-access.json`]: () => metadataResponse(AS),
+    [`${AS}/.well-known/jwks.json`]: () => jwksResponse(asKey),
+    [`${AGENT_PROVIDER}/.well-known/aauth-agent.json`]: () => metadataResponse(AGENT_PROVIDER),
+    [`${AGENT_PROVIDER}/.well-known/jwks.json`]: () => jwksResponse(agentServerKey),
+  }
 
   vi.stubGlobal('fetch', async (input: RequestInfo | URL) => {
     const url = String(input)
     outbound.push(url)
-    if (url === `${PS}/.well-known/aauth-person.json`) return metadataResponse(PS)
-    if (url === `${PS}/.well-known/jwks.json`) return jwksResponse(psKey)
-    if (url === `${OTHER_PS}/.well-known/aauth-person.json`) return metadataResponse(OTHER_PS)
-    if (url === `${OTHER_PS}/.well-known/jwks.json`) return jwksResponse(otherPsKey)
-    if (url === `${AS}/.well-known/aauth-access.json`) return metadataResponse(AS)
-    if (url === `${AS}/.well-known/jwks.json`) return jwksResponse(asKey)
-    if (url === `${AGENT_PROVIDER}/.well-known/aauth-agent.json`) {
-      return metadataResponse(AGENT_PROVIDER)
-    }
-    if (url === `${AGENT_PROVIDER}/.well-known/jwks.json`) return jwksResponse(agentServerKey)
-    return new Response('not found', { status: 404 })
+    return served[url]?.() ?? new Response('not found', { status: 404 })
   })
 })
 
@@ -459,6 +465,99 @@ describe('unknown token type', () => {
     const jwt = await personToken(psKey, agent, { header: { typ: 'aa-resource+jwt' } })
     const res = await callWhoami('/', env, agent, jwt)
     expect(res.status).toBe(400)
+  })
+})
+
+describe('key discovery (@hellocoop/httpsig key resolver)', () => {
+  const keyFetches = () =>
+    sent.filter((e) => (e as { event?: string }).event === 'aauth.whoami.key_fetch') as Array<
+      Record<string, unknown>
+    >
+  const metadataUrl = `${PS}/.well-known/aauth-person.json`
+  const jwksUrl = `${PS}/.well-known/jwks.json`
+
+  it('fetches metadata and JWKS once, and emits one key_fetch per fetch', async () => {
+    const jwt = await personToken(psKey, agent)
+    expect((await callWhoami('/', env, agent, jwt)).status).toBe(200)
+    expect(outbound).toEqual([metadataUrl, jwksUrl])
+    expect(keyFetches()).toMatchObject([
+      {
+        service: 'whoami',
+        level: 30,
+        msg: `metadata fetch ok (cold): ${metadataUrl}`,
+        url: metadataUrl,
+        doc: 'metadata',
+        id: PS,
+        dwk: 'aauth-person.json',
+        kid: psKey.publicJwk.kid,
+        reason: 'cold',
+        ok: true,
+        status: 200,
+      },
+      { url: jwksUrl, doc: 'jwks', reason: 'cold', ok: true, status: 200 },
+    ])
+
+    // The next request is answered from the cache: nothing fetched, nothing emitted.
+    expect((await callWhoami('/', env, agent, jwt)).status).toBe(200)
+    expect(outbound).toHaveLength(2)
+    expect(keyFetches()).toHaveLength(2)
+  })
+
+  it('fetches again for a kid the cached JWKS lacks, once the refetch floor has passed', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] })
+    try {
+      await callWhoami('/', env, agent, await personToken(psKey, agent))
+      // The PS rotates to a new key.
+      const rotated = await makeKeyPair()
+      served[jwksUrl] = () => jwksResponse(rotated)
+      const jwt = await personToken(rotated, agent)
+
+      // Inside the one-minute floor the cached JWKS stands.
+      expect((await callWhoami('/', env, agent, jwt)).status).toBe(401)
+      expect(outbound).toHaveLength(2)
+
+      vi.setSystemTime(Date.now() + 61_000)
+      expect((await callWhoami('/', env, agent, jwt)).status).toBe(200)
+      expect(keyFetches().map((e) => [e.doc, e.reason])).toEqual([
+        ['metadata', 'cold'],
+        ['jwks', 'cold'],
+        ['metadata', 'unknown_kid'],
+        ['jwks', 'unknown_kid'],
+      ])
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('refuses metadata that names another issuer with 401', async () => {
+    served[metadataUrl] = () => metadataResponse(OTHER_PS)
+    const res = await callWhoami('/', env, agent, await personToken(psKey, agent))
+    expect(res.status).toBe(401)
+    expect(await res.json()).toEqual({ error: 'issuer metadata does not match iss' })
+    expect(outbound).toEqual([metadataUrl])
+    expect(keyFetches()).toMatchObject([{ level: 40, doc: 'metadata', ok: false }])
+  })
+
+  it('answers 502 for metadata with no jwks_uri', async () => {
+    served[metadataUrl] = () => json({ issuer: PS })
+    const res = await callWhoami('/', env, agent, await personToken(psKey, agent))
+    expect(res.status).toBe(502)
+    expect(await res.json()).toEqual({ error: 'Issuer metadata missing jwks_uri' })
+  })
+
+  it('answers 502 when the issuer fails, and does not ask again inside the floor', async () => {
+    served[metadataUrl] = () => new Response('unavailable', { status: 503 })
+    const jwt = await personToken(psKey, agent)
+    const res = await callWhoami('/', env, agent, jwt)
+    expect(res.status).toBe(502)
+    expect(((await res.json()) as { error: string }).error).toMatch(/^Failed to fetch issuer metadata: /)
+    expect(keyFetches()).toMatchObject([
+      { level: 40, msg: `metadata fetch failed (cold): ${metadataUrl}`, ok: false, status: 503 },
+    ])
+
+    expect((await callWhoami('/', env, agent, jwt)).status).toBe(502)
+    expect(outbound).toEqual([metadataUrl])
+    expect(keyFetches()).toHaveLength(1)
   })
 })
 

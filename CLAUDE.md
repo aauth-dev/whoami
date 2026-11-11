@@ -28,6 +28,11 @@ whoami-aauth-dev → Deployments).
 - Cloudflare Worker (`src/index.ts`, Hono) with a single `GET /` endpoint
   plus `.well-known` routes.
 - No KV or other storage — stateless resource server.
+- Issuer keys are discovered through one `@hellocoop/httpsig` key
+  resolver (`src/keys.ts`) on a bounded per-isolate cache: 5 s timeout,
+  one-minute refetch floor, one refresh on an unknown `kid`. Every fetch
+  is emitted as `aauth.whoami.key_fetch`. Pass the request's resolver to
+  every key lookup, `verify()` included.
 - Signing key is an Ed25519 JWK stored as the `SIGNING_KEY` Worker
   secret (generated via `npm run generate-key`).
 
