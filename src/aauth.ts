@@ -66,7 +66,7 @@ export function isServerIdentifier(value: unknown): value is string {
 
 // ── Agent identifiers (protocol §Agent Identifiers) ──
 //
-// `aauth:local@domain`. The local part is lowercase ASCII letters, digits,
+// `aauth:local@domain`. The local part is ASCII letters (A-Za-z), digits,
 // hyphen, underscore, plus and period, non-empty and at most 255 characters;
 // `+` is the sub-agent delimiter. The domain conforms to the server
 // identifier requirements without the scheme. Compared with exact,
@@ -74,7 +74,7 @@ export function isServerIdentifier(value: unknown): value is string {
 // directed `sub`, but it is no less opaque: the local part MUST NOT be parsed
 // for protocol decisions.
 
-const AGENT_LOCAL = /^[a-z0-9\-_+.]{1,255}$/
+const AGENT_LOCAL = /^[A-Za-z0-9\-_+.]{1,255}$/
 
 export function isAgentIdentifier(value: unknown): value is string {
   if (typeof value !== 'string' || !value.startsWith('aauth:')) return false
