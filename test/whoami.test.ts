@@ -147,6 +147,16 @@ describe('agent token — agent identity access', () => {
     expect(body.parent_agent).toBe('aauth:planner.7f3c@agent.example')
   })
 
+  it('accepts a mixed-case agent identifier', async () => {
+    // The local part is case-sensitive A-Za-z (dickhardt/AAuth#164); a Wallet
+    // agt such as agt_3GU5EyHlGl13HPr0MxRYhATl_PQc is used exactly as minted.
+    const sub = 'aauth:agt_3GU5EyHlGl13HPr0MxRYhATl_PQc@agent.example'
+    const jwt = await agentToken(agentServerKey, agent, { payload: { sub } })
+    const res = await callWhoami('/', env, agent, jwt)
+    expect(res.status).toBe(200)
+    expect(((await res.json()) as Record<string, unknown>).sub).toBe(sub)
+  })
+
   it('rejects a sub that is not an agent identifier', async () => {
     const jwt = await agentToken(agentServerKey, agent, {
       payload: { sub: 'https://agent.example/agents/1' },

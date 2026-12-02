@@ -64,13 +64,15 @@ describe('isAgentIdentifier', () => {
     'aauth:planner.7f3c@vendor.example',
     'aauth:planner.7f3c+search1@vendor.example',
     'aauth:a_b+c.d-e@xn--nxasmq6b.example',
+    'aauth:My.Agent@agent.example',
+    'aauth:agt_3GU5EyHlGl13HPr0MxRYhATl_PQc@mcp.aauth.dev',
   ])('accepts %s', (v) => {
     expect(isAgentIdentifier(v)).toBe(true)
   })
 
   it.each([
     ['My Agent@agent.example', 'no scheme, uppercase and space'],
-    ['aauth:My.Agent@agent.example', 'uppercase in local part'],
+    ['aauth:agent@Agent.Example', 'uppercase in domain'],
     ['aauth:@agent.example', 'empty local part'],
     ['aauth:agent@http://agent.example', 'domain includes scheme'],
     ['aauth:agent@agent.example:8443', 'domain has a port'],
