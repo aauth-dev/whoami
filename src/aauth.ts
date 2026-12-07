@@ -142,6 +142,7 @@ export function checkConfirmationJwk(jwk: unknown): JwkCheckResult {
     OKP: ['crv', 'x'],
     EC: ['crv', 'x', 'y'],
     RSA: ['n', 'e'],
+    AKP: ['pub'],
   }
   const members = required[k.kty]
   if (!members) return { ok: false, error: `cnf.jwk unsupported kty: ${k.kty}` }
@@ -150,7 +151,13 @@ export function checkConfirmationJwk(jwk: unknown): JwkCheckResult {
       return { ok: false, error: `cnf.jwk missing ${m}` }
     }
   }
-  if (k.d !== undefined) return { ok: false, error: 'cnf.jwk carries private key material' }
+  // AKP (ML-DSA, RFC 9964) has no curve: alg alone names the parameter set.
+  if (k.kty === 'AKP' && !/^ML-DSA-(44|65|87)$/.test(k.alg)) {
+    return { ok: false, error: `cnf.jwk alg ${k.alg} does not match kty AKP` }
+  }
+  if (k.d !== undefined || k.priv !== undefined) {
+    return { ok: false, error: 'cnf.jwk carries private key material' }
+  }
   return { ok: true }
 }
 

@@ -1,7 +1,13 @@
 name = "whoami-aauth-dev"
 main = "src/index.ts"
-compatibility_date = "2025-04-01"
-compatibility_flags = ["nodejs_compat"]
+compatibility_date = "2026-12-01"
+compatibility_flags = ["nodejs_compat", "webcrypto_modern_algorithms"]
+
+# workers.dev stays off; version Preview URLs stay on
+# (<alias>-whoami-aauth-dev.hellocoop.workers.dev). Without preview_urls set,
+# every deploy turns previews off, because workers.dev is off.
+workers_dev = false
+preview_urls = true
 
 # Opt in to the account-level Workers Trace Events Logpush job (forensic
 # archive: R2 bucket cloudflare-managed-3941311c, WEUR). Per-worker opt-in

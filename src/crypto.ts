@@ -88,6 +88,8 @@ const JWT_ALG_PARAMS: Record<string, { importAlgo: any; verifyAlgo: any }> = {
     importAlgo: { name: 'ECDSA', namedCurve: 'P-256' },
     verifyAlgo: { name: 'ECDSA', hash: 'SHA-256' },
   },
+  // RFC 9964. AKP JWK. Needs the webcrypto_modern_algorithms compatibility flag.
+  'ML-DSA-65': { importAlgo: { name: 'ML-DSA-65' }, verifyAlgo: { name: 'ML-DSA-65' } },
 }
 
 export async function verifyJWT(
@@ -112,11 +114,14 @@ export async function verifyJWT(
 
   for (const jwk of candidates) {
     try {
-      // Strip alg before import: signature-key -08 JWKS keys carry the
+      // Strip alg from OKP keys only: signature-key -08 JWKS keys carry the
       // fully-specified alg "Ed25519" (RFC 9864), which workerd's importKey
       // rejects for OKP keys (it only accepts "EdDSA" or no alg). The
-      // algorithm is passed explicitly via importAlgo, so alg is redundant.
-      const { alg: _alg, ...importJwk } = jwk as JsonWebKey & { alg?: string }
+      // algorithm is passed explicitly via importAlgo, so alg is redundant
+      // there. An AKP (ML-DSA) key must keep alg: workerd requires it on
+      // import.
+      const { alg: _alg, ...stripped } = jwk as JsonWebKey & { alg?: string }
+      const importJwk = jwk.kty === 'OKP' ? stripped : jwk
       const key = await crypto.subtle.importKey(
         'jwk',
         { ...importJwk, key_ops: ['verify'] },
