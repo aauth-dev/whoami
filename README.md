@@ -8,7 +8,12 @@ Present an `agent_token` and it tells you who the *agent* is — agent identity 
 
 ## Try it
 
-Drive the full flow in the [AAuth Playground](https://playground.aauth.dev) — it handles agent signing, the PS interaction, and consent. Pick the whoami tab after bootstrapping an agent.
+Give your agent the [walkthrough prompt](https://www.aauth.dev/walkthrough.md): it sets up an agent identity and makes signed calls here, first agent identity, then the three-party flow with consent. Or, with an agent bootstrapped by [`@aauth/bootstrap`](https://github.com/aauth-dev/packages-js/tree/main/bootstrap#readme), call it with [`@aauth/fetch`](https://github.com/aauth-dev/packages-js/tree/main/fetch#readme):
+
+```bash
+npx @aauth/fetch https://whoami.aauth.dev                          # who the agent is
+npx @aauth/fetch "https://whoami.aauth.dev?scope=email+profile"    # who the person is, after consent
+```
 
 ## Live endpoints
 
