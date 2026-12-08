@@ -8,8 +8,11 @@ import {
   generateAcceptSignatureAlgHeader,
 } from '@hellocoop/httpsig'
 import {
+  ML_DSA_65,
   importSigningKey,
+  importMlDsa65SigningKey,
   getPublicJWK,
+  getMlDsa65PublicJWK,
   signJWT,
   generateJTI,
   verifyJWT,
@@ -120,10 +123,33 @@ app.get('/.well-known/aauth-resource.json', (c) => {
   })
 })
 
+// The Ed25519 key is always published: resource tokens it signed are still
+// live, and it signs every resource token for a PS that does not list
+// ML-DSA-65. The ML-DSA-65 key is published alongside it once the
+// SIGNING_KEY_ML_DSA_65 secret is set.
 app.get('/.well-known/jwks.json', async (c) => {
-  const publicJwk = await getPublicJWK(c.env.SIGNING_KEY)
-  return c.json({ keys: [publicJwk] })
+  const keys: JsonWebKey[] = [await getPublicJWK(c.env.SIGNING_KEY)]
+  if (c.env.SIGNING_KEY_ML_DSA_65) keys.push(await getMlDsa65PublicJWK(c.env.SIGNING_KEY_ML_DSA_65))
+  return c.json({ keys })
 })
+
+// The key a resource token is signed with. The token's only verifier is its
+// `aud`, the PS that issued the person token, and that can be any PS. So
+// ML-DSA-65 is used only when this Worker holds an ML-DSA-65 key AND the PS
+// lists ML-DSA-65 in its accept_signature_algs (the exact list of algorithms
+// its verifier accepts); every other case signs with Ed25519, as before.
+async function resourceTokenSigner(
+  env: Env,
+  psAcceptSignatureAlgs: string[] | undefined,
+): Promise<{ alg: string; kid: string; key: CryptoKey }> {
+  const mlDsa = env.SIGNING_KEY_ML_DSA_65
+  if (mlDsa && psAcceptSignatureAlgs?.includes(ML_DSA_65)) {
+    const [key, jwk] = await Promise.all([importMlDsa65SigningKey(mlDsa), getMlDsa65PublicJWK(mlDsa)])
+    return { alg: ML_DSA_65, kid: jwk.kid, key }
+  }
+  const [key, jwk] = await Promise.all([importSigningKey(env.SIGNING_KEY), getPublicJWK(env.SIGNING_KEY)])
+  return { alg: SIGNING_ALG, kid: jwk.kid, key }
+}
 
 // ── Main endpoint ──
 //
@@ -478,8 +504,7 @@ async function handlePersonToken(
 
   // Mint resource token. `aud` is the PS that issued the person token — the
   // same issuer whose namespace `sub` belongs to.
-  const privateKey = await importSigningKey(c.env.SIGNING_KEY)
-  const publicJwk = await getPublicJWK(c.env.SIGNING_KEY)
+  const signer = await resourceTokenSigner(c.env, person.psAcceptSignatureAlgs)
 
   // A resource token derived from a person token must not outlive it.
   //
@@ -492,7 +517,7 @@ async function handlePersonToken(
   // by trying to read an expiry the resource cannot have.
   const exp = Math.min(now + RESOURCE_TOKEN_LIFETIME, person.exp)
 
-  const rtHeader = { alg: SIGNING_ALG, typ: TOKEN_TYP.resource, kid: publicJwk.kid }
+  const rtHeader = { alg: signer.alg, typ: TOKEN_TYP.resource, kid: signer.kid }
   const rtPayload: Record<string, unknown> = {
     iss: origin,
     dwk: DWK.resource,
@@ -518,7 +543,7 @@ async function handlePersonToken(
   if (person.mission_s256) rtPayload.mission_s256 = person.mission_s256
   if (person.tenant) rtPayload.tenant = person.tenant
 
-  const resourceToken = await signJWT(rtHeader, rtPayload, privateKey)
+  const resourceToken = await signJWT(rtHeader, rtPayload, signer.key)
 
   emit(c, {
     event: 'aauth.whoami.resource_token_minted',

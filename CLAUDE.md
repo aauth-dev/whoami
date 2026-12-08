@@ -30,6 +30,12 @@ whoami-aauth-dev → Deployments).
 - No KV or other storage — stateless resource server.
 - Signing key is an Ed25519 JWK stored as the `SIGNING_KEY` Worker
   secret (generated via `npm run generate-key`).
+- Optional second signing key: an ML-DSA-65 private AKP JWK
+  (`{kty, alg, kid, pub, priv}`, kid = RFC 9964 thumbprint) in the
+  `SIGNING_KEY_ML_DSA_65` secret. When set, `jwks.json` publishes it after
+  the Ed25519 key, and a resource token is signed with it when the PS it is
+  audienced to lists `ML-DSA-65` in its `accept_signature_algs`. When unset,
+  everything is Ed25519 as before.
 
 ## Endpoint behaviour
 
@@ -65,16 +71,18 @@ person this agent acts for", and is what escalates the access mode. The
 - Of the tokens a resource reads, only the agent token carries an agent
   identifier. -11 removed `agent` from person, resource and auth tokens
   — do not log or record one on those paths.
-- Signing algorithms are fully specified (RFC 9864): emit **and accept**
-  `Ed25519` only; the polymorphic `EdDSA` is rejected in
-  `JWT_ALG_PARAMS`. This is a flag day with the issuers — Wallet's
+- Signing algorithms are fully specified (RFC 9864). Emit `Ed25519`, or
+  `ML-DSA-65` for a resource token whose PS lists it (see above); accept
+  `ML-DSA-65`, `RS256`, `Ed25519`, `ES256`. The polymorphic `EdDSA` is
+  rejected in `JWT_ALG_PARAMS`. This is a flag day with the issuers — Wallet's
   `svr/issuer/sign.js` must ship `Ed25519` for AAuth token types in the
   same window. Separately, `alg` is **stripped** before
   `crypto.subtle.importKey` in `src/crypto.ts` (both in `verifyJWT` and
   `importSigningKey`) — workerd rejects an OKP JWK whose `alg` is
   `Ed25519`, and `generate-key.mjs` stamps exactly that on the
   `SIGNING_KEY` secret. Both strips are load-bearing and Node-based
-  tests will not catch their removal.
+  tests will not catch their removal. The opposite holds for the AKP
+  (ML-DSA-65) key: workerd requires `alg` on it, so it is never stripped.
 - R3 annotations are sparse. whoami's one AAuth operation requires
   exactly the resource-wide `access_mode`, so it publishes no
   `x-aauth-access-mode`.

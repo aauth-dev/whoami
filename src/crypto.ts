@@ -1,4 +1,4 @@
-// Ed25519 JWT signing & verification — shared with other AAuth servers
+// JWT signing (Ed25519, ML-DSA-65) & verification — shared with other AAuth servers
 
 const textEncoder = new TextEncoder()
 
@@ -45,15 +45,54 @@ export async function getPublicJWK(jwkJson: string): Promise<JsonWebKey & { kid:
   return { ...publicJwk, kid }
 }
 
+// ── ML-DSA-65 signing key (RFC 9964) ──
+//
+// The SIGNING_KEY_ML_DSA_65 secret is a private AKP JWK:
+// {"kty":"AKP","alg":"ML-DSA-65","kid":…,"pub":…,"priv":…}, where `priv` is
+// the 32-byte seed. Unlike the Ed25519 key, `alg` is NOT stripped before
+// import: workerd requires it on an AKP key, public or private.
+export const ML_DSA_65 = 'ML-DSA-65' as const
+
+function parseMlDsa65Jwk(jwkJson: string): { kty: 'AKP'; alg: typeof ML_DSA_65; pub: string; priv?: string } {
+  const jwk = JSON.parse(jwkJson)
+  if (jwk.kty !== 'AKP' || jwk.alg !== ML_DSA_65 || typeof jwk.pub !== 'string') {
+    throw new Error('SIGNING_KEY_ML_DSA_65 is not an ML-DSA-65 AKP JWK')
+  }
+  return jwk
+}
+
+export async function importMlDsa65SigningKey(jwkJson: string): Promise<CryptoKey> {
+  return crypto.subtle.importKey('jwk', parseMlDsa65Jwk(jwkJson), { name: ML_DSA_65 }, false, ['sign'])
+}
+
+/** The published form: kty, alg, kid, pub. kid is the RFC 9964 thumbprint over {alg, kty, pub}. */
+export async function getMlDsa65PublicJWK(
+  jwkJson: string
+): Promise<{ kty: 'AKP'; alg: typeof ML_DSA_65; kid: string; pub: string }> {
+  const { kty, alg, pub } = parseMlDsa65Jwk(jwkJson)
+  const kid = await calculateThumbprint({ kty, alg, pub } as JsonWebKey)
+  return { kty, alg, kid, pub }
+}
+
+// JWT header alg → WebCrypto sign parameters, for the algorithms this server
+// signs with.
+const SIGN_ALGO: Record<string, string | { name: string }> = {
+  Ed25519: 'Ed25519',
+  [ML_DSA_65]: { name: ML_DSA_65 },
+}
+
+/** Signs with the algorithm the header names; the key must be of that algorithm. */
 export async function signJWT(
   header: Record<string, string>,
   payload: Record<string, unknown>,
   privateKey: CryptoKey
 ): Promise<string> {
+  const algo = SIGN_ALGO[header.alg]
+  if (!algo) throw new Error(`cannot sign alg: ${header.alg}`)
   const headerB64 = base64urlEncode(textEncoder.encode(JSON.stringify(header)))
   const payloadB64 = base64urlEncode(textEncoder.encode(JSON.stringify(payload)))
   const signingInput = `${headerB64}.${payloadB64}`
-  const signature = await crypto.subtle.sign('Ed25519', privateKey, textEncoder.encode(signingInput))
+  const signature = await crypto.subtle.sign(algo, privateKey, textEncoder.encode(signingInput))
   return `${signingInput}.${base64urlEncode(new Uint8Array(signature))}`
 }
 

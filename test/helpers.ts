@@ -36,6 +36,23 @@ export async function makeKeyPair(): Promise<KeyPair> {
   }
 }
 
+/**
+ * An ML-DSA-65 key in the shape of the SIGNING_KEY_ML_DSA_65 secret: the
+ * private AKP JWK {kty, alg, kid, pub, priv}, kid the RFC 9964 thumbprint.
+ */
+export async function makeMlDsa65Secret(): Promise<{ secret: string; kid: string; pub: string }> {
+  const pair = (await crypto.subtle.generateKey({ name: 'ML-DSA-65' }, true, [
+    'sign',
+    'verify',
+  ])) as CryptoKeyPair
+  const { kty, alg, pub, priv } = (await crypto.subtle.exportKey(
+    'jwk',
+    pair.privateKey,
+  )) as unknown as Record<string, string>
+  const kid = await calculateThumbprint({ kty, alg, pub } as JsonWebKey)
+  return { secret: JSON.stringify({ kty, alg, kid, pub, priv }), kid, pub }
+}
+
 const enc = new TextEncoder()
 
 function b64url(bytes: Uint8Array): string {
@@ -166,11 +183,15 @@ export async function authToken(
 
 // ── Worker invocation ──
 
-export function makeEnv(signingKey: string): { env: Env; sent: unknown[] } {
+export function makeEnv(
+  signingKey: string,
+  signingKeyMlDsa65?: string,
+): { env: Env; sent: unknown[] } {
   const sent: unknown[] = []
   const env = {
     ORIGIN: RESOURCE,
     SIGNING_KEY: signingKey,
+    ...(signingKeyMlDsa65 ? { SIGNING_KEY_ML_DSA_65: signingKeyMlDsa65 } : {}),
     EVENTS_QUEUE: {
       send: async (msg: unknown) => {
         sent.push(msg)

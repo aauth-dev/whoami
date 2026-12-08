@@ -57,8 +57,8 @@ check "key has fully-specified alg (Ed25519)" \
 check "key has kid" \
   "$(echo "$JWKS" | jq -e '.keys[0].kid' >/dev/null 2>&1 && echo true || echo false)"
 
-check "no private key material (d)" \
-  "$(echo "$JWKS" | jq -e '.keys[0].d == null' 2>/dev/null || echo false)"
+check "no private key material (d, priv) in any key" \
+  "$(echo "$JWKS" | jq -e 'all(.keys[]; .d == null and .priv == null)' 2>/dev/null || echo false)"
 
 echo
 
