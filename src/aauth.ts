@@ -375,6 +375,12 @@ export interface VerifiedPersonToken {
   exp: number
   mission_s256?: string
   tenant?: string
+  /**
+   * `accept_signature_algs` from the PS's aauth-person.json, read while
+   * discovering its keys: what the PS verifies, and so what a resource token
+   * audienced to it may be signed with. Absent when the PS publishes none.
+   */
+  psAcceptSignatureAlgs?: string[]
 }
 
 export type PersonTokenResult =
@@ -479,5 +485,9 @@ export async function verifyPersonToken(
   }
   if (typeof payload.mission_s256 === 'string') token.mission_s256 = payload.mission_s256
   if (typeof payload.tenant === 'string') token.tenant = payload.tenant
+  const algs = lookup.metadata.accept_signature_algs
+  if (Array.isArray(algs)) {
+    token.psAcceptSignatureAlgs = algs.filter((a): a is string => typeof a === 'string')
+  }
   return { ok: true, token }
 }

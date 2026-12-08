@@ -16,7 +16,7 @@ Drive the full flow in the [AAuth Playground](https://playground.aauth.dev) — 
 |-----|-------------|
 | [/](https://whoami.aauth.dev/) | Identity claims endpoint (signed requests only) |
 | [/.well-known/aauth-resource.json](https://whoami.aauth.dev/.well-known/aauth-resource.json) | Resource metadata with `access_mode` and `scope_descriptions` |
-| [/.well-known/jwks.json](https://whoami.aauth.dev/.well-known/jwks.json) | Public signing key (Ed25519) |
+| [/.well-known/jwks.json](https://whoami.aauth.dev/.well-known/jwks.json) | Public signing keys (Ed25519, and ML-DSA-65 when configured) |
 | [/openapi.json](https://whoami.aauth.dev/openapi.json) | R3 vocabulary describing the endpoint |
 
 ## How it works
@@ -39,7 +39,7 @@ The resource verifies the person token: `typ`, `dwk: aauth-person.json`, the PS'
 
 With no `?scope=`, the verified token is the answer: the resource returns the person's directed identity, `iss` and `sub`.
 
-With `?scope=`, it mints a short-lived `resource_token` (`aa-resource+jwt`) audienced to the PS that issued the person token. The token copies `ps`, `sub` and `presented_jti` (also emitted under its pre-rename alias `person_token_jti`) from that person token, carries `agent_jkt` and `mission_s256` when the person token had one, and expires within five minutes and never after the person token does. The response is `401` with `AAuth-Requirement: requirement=auth-token; resource-token="..."`. The agent takes it to its PS and exchanges it for an `auth_token`.
+With `?scope=`, it mints a short-lived `resource_token` (`aa-resource+jwt`) audienced to the PS that issued the person token. The token copies `ps`, `sub` and `presented_jti` (also emitted under its pre-rename alias `person_token_jti`) from that person token, carries `agent_jkt` and `mission_s256` when the person token had one, and expires within five minutes and never after the person token does. It is signed with ML-DSA-65 when the PS lists `ML-DSA-65` in its `accept_signature_algs` and this resource has an ML-DSA-65 key, and with Ed25519 otherwise. The response is `401` with `AAuth-Requirement: requirement=auth-token; resource-token="..."`. The agent takes it to its PS and exchanges it for an `auth_token`.
 
 ### 4. `aa-auth+jwt` — agent returning with claims
 
@@ -77,7 +77,7 @@ Example: `GET /?scope=email%20picture`
 - [Cloudflare Workers](https://workers.cloudflare.com/) with [Hono](https://hono.dev/)
 - Stateless — no KV or other storage
 - [@hellocoop/httpsig](https://www.npmjs.com/package/@hellocoop/httpsig) for RFC 9421 HTTP Message Signatures
-- Ed25519 signing keys
+- Ed25519 and ML-DSA-65 signing keys
 
 ## Development
 
@@ -100,6 +100,8 @@ npm run generate-key
 npx wrangler secret put SIGNING_KEY
 npx wrangler deploy
 ```
+
+Optionally, add an ML-DSA-65 key as `SIGNING_KEY_ML_DSA_65`: a private AKP JWK `{"kty":"AKP","alg":"ML-DSA-65","kid":…,"pub":…,"priv":…}`, `kid` being its RFC 9964 thumbprint. Pipe it straight from the generator into `npx wrangler secret put SIGNING_KEY_ML_DSA_65` so it is never printed.
 
 ## Contributing
 
