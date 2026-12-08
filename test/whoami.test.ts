@@ -92,6 +92,14 @@ describe('metadata', () => {
     expect(body.access_mode).toBe('agent-token')
   })
 
+  it('lists ML-DSA-65 first in accept_signature_algs', async () => {
+    // A person server signs this resource's tokens with ML-DSA-65 only when
+    // the list names it.
+    const res = await callWhoami('/.well-known/aauth-resource.json', env)
+    const body = (await res.json()) as { accept_signature_algs?: string[] }
+    expect(body.accept_signature_algs).toEqual(['ML-DSA-65', 'RS256', 'Ed25519', 'ES256'])
+  })
+
   it('publishes a public key with a fully-specified alg', async () => {
     const res = await callWhoami('/.well-known/jwks.json', env)
     const body = (await res.json()) as { keys: Record<string, unknown>[] }

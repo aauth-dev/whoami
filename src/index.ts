@@ -82,6 +82,14 @@ const PS_IDENTITY_SCOPES: Set<string> = new Set([
   'tenant_sub', 'org', 'groups', 'roles',
 ])
 
+// Signature algorithms this resource verifies, in order of preference
+// (AAuth §Server Metadata, accept_signature_algs). verifyJWT verifies each of
+// them on agent, person and auth tokens, and httpsig on the request signature.
+// A person server reads the list to choose how it signs the tokens it issues
+// for this resource: the Hellō Wallet signs with ML-DSA-65 only for a recipient
+// that lists it, and with Ed25519 otherwise.
+const ACCEPT_SIGNATURE_ALGS = ['ML-DSA-65', 'RS256', 'Ed25519', 'ES256']
+
 // Resource tokens SHOULD NOT have a lifetime exceeding 5 minutes.
 const RESOURCE_TOKEN_LIFETIME = 300
 
@@ -108,6 +116,7 @@ app.get('/.well-known/aauth-resource.json', (c) => {
     r3_vocabularies: {
       'urn:aauth:vocabulary:openapi': `${origin}/openapi.json`,
     },
+    accept_signature_algs: ACCEPT_SIGNATURE_ALGS,
   })
 })
 
