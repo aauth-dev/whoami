@@ -91,7 +91,7 @@ const PS_IDENTITY_SCOPES: Set<string> = new Set([
 // A person server reads the list to choose how it signs the tokens it issues
 // for this resource: the Hellō Wallet signs with ML-DSA-65 only for a recipient
 // that lists it, and with Ed25519 otherwise.
-const ACCEPT_SIGNATURE_ALGS = ['ML-DSA-65', 'RS256', 'Ed25519', 'ES256']
+const ACCEPT_SIGNATURE_ALGS = ['ML-DSA-65', 'ML-DSA-44', 'ML-DSA-87', 'RS256', 'Ed25519', 'ES256']
 
 // Resource tokens SHOULD NOT have a lifetime exceeding 5 minutes.
 const RESOURCE_TOKEN_LIFETIME = 300

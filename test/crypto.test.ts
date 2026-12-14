@@ -14,16 +14,19 @@ async function signed(alg: string, algo: any, signAlgo: any) {
 }
 
 describe('verifyJWT', () => {
-  it('verifies an ML-DSA-65 JWT against an AKP JWK that keeps alg', async () => {
-    const { jwt, jwk } = await signed('ML-DSA-65', { name: 'ML-DSA-65' }, { name: 'ML-DSA-65' })
-    expect(jwk.kty).toBe('AKP')
-    const { header } = await verifyJWT(jwt, { keys: [jwk] })
-    expect(header.alg).toBe('ML-DSA-65')
-  })
+  it.each(['ML-DSA-44', 'ML-DSA-65', 'ML-DSA-87'])(
+    'verifies an %s JWT against an AKP JWK that keeps alg',
+    async (alg) => {
+      const { jwt, jwk } = await signed(alg, { name: alg }, { name: alg })
+      expect(jwk.kty).toBe('AKP')
+      const { header } = await verifyJWT(jwt, { keys: [jwk] })
+      expect(header.alg).toBe(alg)
+    },
+  )
 
-  it('rejects an ML-DSA-65 JWT signed by another key', async () => {
-    const { jwt } = await signed('ML-DSA-65', { name: 'ML-DSA-65' }, { name: 'ML-DSA-65' })
-    const other = await signed('ML-DSA-65', { name: 'ML-DSA-65' }, { name: 'ML-DSA-65' })
+  it.each(['ML-DSA-44', 'ML-DSA-65', 'ML-DSA-87'])('rejects an %s JWT signed by another key', async (alg) => {
+    const { jwt } = await signed(alg, { name: alg }, { name: alg })
+    const other = await signed(alg, { name: alg }, { name: alg })
     await expect(verifyJWT(jwt, { keys: [other.jwk] })).rejects.toThrow('signature verification failed')
   })
 
