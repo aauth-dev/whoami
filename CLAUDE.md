@@ -73,7 +73,8 @@ person this agent acts for", and is what escalates the access mode. The
   — do not log or record one on those paths.
 - Signing algorithms are fully specified (RFC 9864). Emit `Ed25519`, or
   `ML-DSA-65` for a resource token whose PS lists it (see above); accept
-  `ML-DSA-65`, `RS256`, `Ed25519`, `ES256`. The polymorphic `EdDSA` is
+  `ML-DSA-65`, `ML-DSA-44`, `ML-DSA-87`, `RS256`, `Ed25519`, `ES256`. The
+  polymorphic `EdDSA` is
   rejected in `JWT_ALG_PARAMS`. This is a flag day with the issuers — Wallet's
   `svr/issuer/sign.js` must ship `Ed25519` for AAuth token types in the
   same window. Separately, `alg` is **stripped** before

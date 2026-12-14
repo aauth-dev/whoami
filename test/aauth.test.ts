@@ -155,9 +155,11 @@ describe('checkConfirmationJwk', () => {
     expect(checkConfirmationJwk({ ...okp, d: 'secret' }).ok).toBe(false)
   })
 
-  it('accepts an RS256 key and an ML-DSA-65 (AKP) key', () => {
+  it('accepts an RS256 key and an ML-DSA-44, ML-DSA-65 or ML-DSA-87 (AKP) key', () => {
     expect(checkConfirmationJwk({ kty: 'RSA', n: 'a', e: 'AQAB', alg: 'RS256' }).ok).toBe(true)
-    expect(checkConfirmationJwk({ kty: 'AKP', pub: 'abc', alg: 'ML-DSA-65' }).ok).toBe(true)
+    for (const alg of ['ML-DSA-44', 'ML-DSA-65', 'ML-DSA-87']) {
+      expect(checkConfirmationJwk({ kty: 'AKP', pub: 'abc', alg }).ok).toBe(true)
+    }
   })
 
   it('rejects an AKP key without pub, with a non-ML-DSA alg, or with priv', () => {

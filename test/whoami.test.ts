@@ -97,7 +97,7 @@ describe('metadata', () => {
     // the list names it.
     const res = await callWhoami('/.well-known/aauth-resource.json', env)
     const body = (await res.json()) as { accept_signature_algs?: string[] }
-    expect(body.accept_signature_algs).toEqual(['ML-DSA-65', 'RS256', 'Ed25519', 'ES256'])
+    expect(body.accept_signature_algs).toEqual(['ML-DSA-65', 'ML-DSA-44', 'ML-DSA-87', 'RS256', 'Ed25519', 'ES256'])
   })
 
   it('publishes a public key with a fully-specified alg', async () => {

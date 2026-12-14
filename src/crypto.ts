@@ -129,6 +129,8 @@ const JWT_ALG_PARAMS: Record<string, { importAlgo: any; verifyAlgo: any }> = {
   },
   // RFC 9964. AKP JWK. Needs the webcrypto_modern_algorithms compatibility flag.
   'ML-DSA-65': { importAlgo: { name: 'ML-DSA-65' }, verifyAlgo: { name: 'ML-DSA-65' } },
+  'ML-DSA-44': { importAlgo: { name: 'ML-DSA-44' }, verifyAlgo: { name: 'ML-DSA-44' } },
+  'ML-DSA-87': { importAlgo: { name: 'ML-DSA-87' }, verifyAlgo: { name: 'ML-DSA-87' } },
 }
 
 export async function verifyJWT(
